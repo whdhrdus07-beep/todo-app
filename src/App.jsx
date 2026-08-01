@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 const STORAGE_KEY = 'todo-app:todos'
 
@@ -25,6 +25,8 @@ function App() {
   const [todos, setTodos] = useState(loadTodos)
   const [text, setText] = useState('')
   const [filter, setFilter] = useState('all')
+  const [editingId, setEditingId] = useState(null)
+  const [editText, setEditText] = useState('')
 
   // 할 일이 바뀔 때마다 localStorage에 저장한다.
   useEffect(() => {
@@ -51,6 +53,36 @@ function App() {
 
   const clearCompleted = () =>
     setTodos((prev) => prev.filter((t) => !t.completed))
+
+  // 항목 더블클릭 시 수정 모드 진입
+  const startEdit = (todo) => {
+    setEditingId(todo.id)
+    setEditText(todo.text)
+  }
+
+  // 수정 확정: Enter 또는 외부 클릭(blur) 시 호출. 빈 문자열이면 원래 유지.
+  const skipBlurCommitRef = useRef(false)
+  const commitEdit = () => {
+    if (skipBlurCommitRef.current) {
+      skipBlurCommitRef.current = false
+      return
+    }
+    const value = editText.trim()
+    if (value) {
+      setTodos((prev) =>
+        prev.map((t) => (t.id === editingId ? { ...t, text: value } : t)),
+      )
+    }
+    setEditingId(null)
+    setEditText('')
+  }
+
+  // 수정 취소: Esc
+  const cancelEdit = () => {
+    skipBlurCommitRef.current = true
+    setEditingId(null)
+    setEditText('')
+  }
 
   // 선택한 필터에 맞춰 보여줄 목록
   const visibleTodos = useMemo(() => {
@@ -134,60 +166,84 @@ function App() {
                   key={todo.id}
                   className="group flex items-center gap-3 rounded-xl border border-slate-100 bg-white px-3 py-3 transition hover:border-indigo-200 hover:bg-indigo-50/40"
                 >
-                  {/* 완료 체크 */}
-                  <button
-                    onClick={() => toggleTodo(todo.id)}
-                    aria-label={todo.completed ? '완료 취소' : '완료 처리'}
-                    className={
-                      'flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 transition ' +
-                      (todo.completed
-                        ? 'border-indigo-600 bg-indigo-600 text-white'
-                        : 'border-slate-300 text-transparent hover:border-indigo-400')
-                    }
-                  >
-                    <svg
-                      viewBox="0 0 20 20"
-                      fill="currentColor"
-                      className="h-3.5 w-3.5"
-                    >
-                      <path
-                        fillRule="evenodd"
-                        clipRule="evenodd"
-                        d="M16.7 5.3a1 1 0 0 1 0 1.4l-7.5 7.5a1 1 0 0 1-1.4 0L3.3 9.7a1 1 0 1 1 1.4-1.4l3.1 3.1 6.8-6.8a1 1 0 0 1 1.4 0Z"
-                      />
-                    </svg>
-                  </button>
+                  {editingId === todo.id ? (
+                    <input
+                      type="text"
+                      value={editText}
+                      onChange={(e) => setEditText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') commitEdit()
+                        else if (e.key === 'Escape') cancelEdit()
+                      }}
+                      onBlur={commitEdit}
+                      ref={(input) => {
+                        if (input) {
+                          input.focus()
+                          input.select()
+                        }
+                      }}
+                      className="min-w-0 flex-1 rounded-lg border border-indigo-300 bg-white px-3 py-1.5 text-sm text-slate-700 outline-none transition focus:ring-4 focus:ring-indigo-100 sm:text-base"
+                    />
+                  ) : (
+                    <>
+                      {/* 완료 체크 */}
+                      <button
+                        onClick={() => toggleTodo(todo.id)}
+                        aria-label={todo.completed ? '완료 취소' : '완료 처리'}
+                        className={
+                          'flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 transition ' +
+                          (todo.completed
+                            ? 'border-indigo-600 bg-indigo-600 text-white'
+                            : 'border-slate-300 text-transparent hover:border-indigo-400')
+                        }
+                      >
+                        <svg
+                          viewBox="0 0 20 20"
+                          fill="currentColor"
+                          className="h-3.5 w-3.5"
+                        >
+                          <path
+                            fillRule="evenodd"
+                            clipRule="evenodd"
+                            d="M16.7 5.3a1 1 0 0 1 0 1.4l-7.5 7.5a1 1 0 0 1-1.4 0L3.3 9.7a1 1 0 1 1 1.4-1.4l3.1 3.1 6.8-6.8a1 1 0 0 1 1.4 0Z"
+                          />
+                        </svg>
+                      </button>
 
-                  {/* 텍스트 */}
-                  <span
-                    className={
-                      'min-w-0 flex-1 break-words text-sm sm:text-base ' +
-                      (todo.completed
-                        ? 'text-slate-400 line-through'
-                        : 'text-slate-700')
-                    }
-                  >
-                    {todo.text}
-                  </span>
+                      {/* 텍스트 — 더블클릭하여 수정 */}
+                      <span
+                        onDoubleClick={() => startEdit(todo)}
+                        title="더블클릭하여 수정"
+                        className={
+                          'min-w-0 flex-1 break-words text-sm sm:text-base ' +
+                          (todo.completed
+                            ? 'text-slate-400 line-through'
+                            : 'text-slate-700')
+                        }
+                      >
+                        {todo.text}
+                      </span>
 
-                  {/* 삭제 */}
-                  <button
-                    onClick={() => deleteTodo(todo.id)}
-                    aria-label="삭제"
-                    className="shrink-0 rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-100 hover:text-rose-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-200"
-                  >
-                    <svg
-                      viewBox="0 0 20 20"
-                      fill="currentColor"
-                      className="h-4 w-4"
-                    >
-                      <path
-                        fillRule="evenodd"
-                        clipRule="evenodd"
-                        d="M8 3a1 1 0 0 0-1 1v1H4a1 1 0 1 0 0 2h12a1 1 0 1 0 0-2h-3V4a1 1 0 0 0-1-1H8Zm-2 6a1 1 0 0 1 1 1v6a1 1 0 1 0 2 0v-6a1 1 0 1 1 2 0v6a1 1 0 1 0 2 0v-6a1 1 0 1 1 2 0v6a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-6a1 1 0 0 1 1-1h1Z"
-                      />
-                    </svg>
-                  </button>
+                      {/* 삭제 */}
+                      <button
+                        onClick={() => deleteTodo(todo.id)}
+                        aria-label="삭제"
+                        className="shrink-0 rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-100 hover:text-rose-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-200"
+                      >
+                        <svg
+                          viewBox="0 0 20 20"
+                          fill="currentColor"
+                          className="h-4 w-4"
+                        >
+                          <path
+                            fillRule="evenodd"
+                            clipRule="evenodd"
+                            d="M8 3a1 1 0 0 0-1 1v1H4a1 1 0 1 0 0 2h12a1 1 0 1 0 0-2h-3V4a1 1 0 0 0-1-1H8Zm-2 6a1 1 0 0 1 1 1v6a1 1 0 1 0 2 0v-6a1 1 0 1 1 2 0v6a1 1 0 1 0 2 0v-6a1 1 0 1 1 2 0v6a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-6a1 1 0 0 1 1-1h1Z"
+                          />
+                        </svg>
+                      </button>
+                    </>
+                  )}
                 </li>
               ))
             )}
