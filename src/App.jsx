@@ -26,6 +26,12 @@ function normalizePriority(p) {
 const priorityOf = (key) =>
   PRIORITIES.find((p) => p.key === key) ?? PRIORITIES[1]
 
+// 우선순위를 한 단계씩 순환: high → medium → low → high
+const nextPriorityKey = (key) => {
+  const i = PRIORITIES.findIndex((p) => p.key === key)
+  return PRIORITIES[(i + 1) % PRIORITIES.length].key
+}
+
 // localStorage에서 초기 할 일 목록을 불러온다.
 function loadTodos() {
   try {
@@ -87,6 +93,14 @@ function App() {
   const toggleTodo = (id) =>
     setTodos((prev) =>
       prev.map((t) => (t.id === id ? { ...t, completed: !t.completed } : t)),
+    )
+
+  // 배지 클릭 시 우선순위를 한 단계 순환한다.
+  const cyclePriority = (id) =>
+    setTodos((prev) =>
+      prev.map((t) =>
+        t.id === id ? { ...t, priority: nextPriorityKey(t.priority) } : t,
+      ),
     )
 
   const deleteTodo = (id) =>
@@ -271,15 +285,20 @@ function App() {
                         className="min-w-0 flex-1"
                       >
                         <span className="flex items-center gap-2">
-                          {/* 우선순위 Badge */}
-                          <span
+                          {/* 우선순위 Badge — 클릭하면 high → medium → low → high 순환 */}
+                          <button
+                            type="button"
+                            onClick={() => cyclePriority(todo.id)}
+                            onDoubleClick={(e) => e.stopPropagation()}
+                            aria-label="우선순위 변경"
+                            title="클릭하여 우선순위 변경"
                             className={
-                              'shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ring-1 ' +
+                              'shrink-0 cursor-pointer rounded-full px-2 py-0.5 text-xs font-medium ring-1 transition hover:ring-2 ' +
                               priorityOf(todo.priority).badge
                             }
                           >
                             {priorityOf(todo.priority).label}
-                          </span>
+                          </button>
                           <span
                             className={
                               'min-w-0 break-words text-sm sm:text-base ' +
