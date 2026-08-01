@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import Clock from './Clock.jsx'
 
 const STORAGE_KEY = 'todo-app:todos'
 
@@ -300,6 +301,9 @@ function App() {
         <p className="mt-6 text-center text-xs text-slate-400">
           데이터는 이 브라우저(localStorage)에만 저장됩니다.
         </p>
+
+        {/* 실시간 디지털 시계 */}
+        <Clock />
       </div>
     </div>
   )
