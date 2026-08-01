@@ -1,0 +1,222 @@
+import { useEffect, useMemo, useState } from 'react'
+
+const STORAGE_KEY = 'todo-app:todos'
+
+// 필터 종류: 전체 / 진행 중 / 완료
+const FILTERS = [
+  { key: 'all', label: '전체' },
+  { key: 'active', label: '진행 중' },
+  { key: 'completed', label: '완료' },
+]
+
+// localStorage에서 초기 할 일 목록을 불러온다.
+function loadTodos() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
+function App() {
+  const [todos, setTodos] = useState(loadTodos)
+  const [text, setText] = useState('')
+  const [filter, setFilter] = useState('all')
+
+  // 할 일이 바뀔 때마다 localStorage에 저장한다.
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(todos))
+  }, [todos])
+
+  const addTodo = () => {
+    const value = text.trim()
+    if (!value) return
+    setTodos((prev) => [
+      { id: crypto.randomUUID(), text: value, completed: false },
+      ...prev,
+    ])
+    setText('')
+  }
+
+  const toggleTodo = (id) =>
+    setTodos((prev) =>
+      prev.map((t) => (t.id === id ? { ...t, completed: !t.completed } : t)),
+    )
+
+  const deleteTodo = (id) =>
+    setTodos((prev) => prev.filter((t) => t.id !== id))
+
+  const clearCompleted = () =>
+    setTodos((prev) => prev.filter((t) => !t.completed))
+
+  // 선택한 필터에 맞춰 보여줄 목록
+  const visibleTodos = useMemo(() => {
+    if (filter === 'active') return todos.filter((t) => !t.completed)
+    if (filter === 'completed') return todos.filter((t) => t.completed)
+    return todos
+  }, [todos, filter])
+
+  const remaining = todos.filter((t) => !t.completed).length
+  const completedCount = todos.length - remaining
+
+  return (
+    <div className="min-h-full bg-gradient-to-br from-slate-100 via-indigo-50 to-slate-100 px-4 py-8 sm:px-6 lg:px-8">
+      <div className="mx-auto w-full max-w-xl">
+        {/* 헤더 */}
+        <header className="mb-6 text-center">
+          <h1 className="text-3xl font-bold tracking-tight text-slate-800 sm:text-4xl">
+            📝 할 일 관리
+          </h1>
+          <p className="mt-2 text-sm text-slate-500">
+            오늘 해야 할 일을 적고 하나씩 지워보세요.
+          </p>
+        </header>
+
+        <div className="rounded-2xl bg-white p-5 shadow-lg shadow-slate-200/60 ring-1 ring-slate-100 sm:p-7">
+          {/* 입력 폼 */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              addTodo()
+            }}
+            className="flex items-center gap-2"
+          >
+            <input
+              type="text"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder="새 할 일을 입력하세요…"
+              className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm text-slate-700 outline-none transition placeholder:text-slate-400 focus:border-indigo-400 focus:bg-white focus:ring-4 focus:ring-indigo-100"
+            />
+            <button
+              type="submit"
+              disabled={!text.trim()}
+              className="shrink-0 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-indigo-200 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              추가
+            </button>
+          </form>
+
+          {/* 필터 */}
+          <div className="mt-5 flex items-center justify-between">
+            <div className="flex gap-1 rounded-xl bg-slate-100 p-1">
+              {FILTERS.map((f) => (
+                <button
+                  key={f.key}
+                  onClick={() => setFilter(f.key)}
+                  className={
+                    'rounded-lg px-3 py-1.5 text-xs font-medium transition sm:text-sm ' +
+                    (filter === f.key
+                      ? 'bg-white text-indigo-600 shadow-sm'
+                      : 'text-slate-500 hover:text-slate-700')
+                  }
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* 목록 */}
+          <ul className="mt-4 space-y-2">
+            {visibleTodos.length === 0 ? (
+              <li className="rounded-xl border border-dashed border-slate-200 py-10 text-center text-sm text-slate-400">
+                {todos.length === 0
+                  ? '아직 할 일이 없어요. 위에서 추가해 보세요! ✨'
+                  : '이 필터에 해당하는 할 일이 없어요.'}
+              </li>
+            ) : (
+              visibleTodos.map((todo) => (
+                <li
+                  key={todo.id}
+                  className="group flex items-center gap-3 rounded-xl border border-slate-100 bg-white px-3 py-3 transition hover:border-indigo-200 hover:bg-indigo-50/40"
+                >
+                  {/* 완료 체크 */}
+                  <button
+                    onClick={() => toggleTodo(todo.id)}
+                    aria-label={todo.completed ? '완료 취소' : '완료 처리'}
+                    className={
+                      'flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 transition ' +
+                      (todo.completed
+                        ? 'border-indigo-600 bg-indigo-600 text-white'
+                        : 'border-slate-300 text-transparent hover:border-indigo-400')
+                    }
+                  >
+                    <svg
+                      viewBox="0 0 20 20"
+                      fill="currentColor"
+                      className="h-3.5 w-3.5"
+                    >
+                      <path
+                        fillRule="evenodd"
+                        clipRule="evenodd"
+                        d="M16.7 5.3a1 1 0 0 1 0 1.4l-7.5 7.5a1 1 0 0 1-1.4 0L3.3 9.7a1 1 0 1 1 1.4-1.4l3.1 3.1 6.8-6.8a1 1 0 0 1 1.4 0Z"
+                      />
+                    </svg>
+                  </button>
+
+                  {/* 텍스트 */}
+                  <span
+                    className={
+                      'min-w-0 flex-1 break-words text-sm sm:text-base ' +
+                      (todo.completed
+                        ? 'text-slate-400 line-through'
+                        : 'text-slate-700')
+                    }
+                  >
+                    {todo.text}
+                  </span>
+
+                  {/* 삭제 */}
+                  <button
+                    onClick={() => deleteTodo(todo.id)}
+                    aria-label="삭제"
+                    className="shrink-0 rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-100 hover:text-rose-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-200"
+                  >
+                    <svg
+                      viewBox="0 0 20 20"
+                      fill="currentColor"
+                      className="h-4 w-4"
+                    >
+                      <path
+                        fillRule="evenodd"
+                        clipRule="evenodd"
+                        d="M8 3a1 1 0 0 0-1 1v1H4a1 1 0 1 0 0 2h12a1 1 0 1 0 0-2h-3V4a1 1 0 0 0-1-1H8Zm-2 6a1 1 0 0 1 1 1v6a1 1 0 1 0 2 0v-6a1 1 0 1 1 2 0v6a1 1 0 1 0 2 0v-6a1 1 0 1 1 2 0v6a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-6a1 1 0 0 1 1-1h1Z"
+                      />
+                    </svg>
+                  </button>
+                </li>
+              ))
+            )}
+          </ul>
+
+          {/* 하단 요약 */}
+          {todos.length > 0 && (
+            <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-4 text-xs text-slate-500">
+              <span>
+                남은 할 일 <strong className="text-slate-700">{remaining}</strong>개
+              </span>
+              {completedCount > 0 && (
+                <button
+                  onClick={clearCompleted}
+                  className="font-medium text-slate-500 transition hover:text-rose-600"
+                >
+                  완료된 항목 삭제 ({completedCount})
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        <p className="mt-6 text-center text-xs text-slate-400">
+          데이터는 이 브라우저(localStorage)에만 저장됩니다.
+        </p>
+      </div>
+    </div>
+  )
+}
+
+export default App
