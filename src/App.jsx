@@ -21,6 +21,27 @@ function loadTodos() {
   }
 }
 
+// 기준 시각 기준으로 createdAt을 보기 좋게 포맷한다.
+// createdAt이 없거나 falsy면 빈 문자열을 반환(구버전 데이터 호환).
+const MINUTE = 60 * 1000
+const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
+function formatTime(ts) {
+  if (!ts) return ''
+  const diff = Date.now() - ts
+  if (diff < MINUTE) return '방금 전'
+  if (diff < HOUR) return `${Math.floor(diff / MINUTE)}분 전`
+  if (diff < DAY) return `${Math.floor(diff / HOUR)}시간 전`
+  // 24시간을 넘기면 'M월 D일 HH:mm' 절대 시간으로 표시
+  return new Intl.DateTimeFormat('ko-KR', {
+    month: 'long',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(new Date(ts))
+}
+
 function App() {
   const [todos, setTodos] = useState(loadTodos)
   const [text, setText] = useState('')
@@ -37,7 +58,7 @@ function App() {
     const value = text.trim()
     if (!value) return
     setTodos((prev) => [
-      { id: crypto.randomUUID(), text: value, completed: false },
+      { id: crypto.randomUUID(), text: value, completed: false, createdAt: Date.now() },
       ...prev,
     ])
     setText('')
@@ -211,18 +232,27 @@ function App() {
                       </button>
 
                       {/* 텍스트 — 더블클릭하여 수정 */}
-                      <span
+                      <div
                         onDoubleClick={() => startEdit(todo)}
                         title="더블클릭하여 수정"
-                        className={
-                          'min-w-0 flex-1 break-words text-sm sm:text-base ' +
-                          (todo.completed
-                            ? 'text-slate-400 line-through'
-                            : 'text-slate-700')
-                        }
+                        className="min-w-0 flex-1"
                       >
-                        {todo.text}
-                      </span>
+                        <span
+                          className={
+                            'block break-words text-sm sm:text-base ' +
+                            (todo.completed
+                              ? 'text-slate-400 line-through'
+                              : 'text-slate-700')
+                          }
+                        >
+                          {todo.text}
+                        </span>
+                        {todo.createdAt && (
+                          <span className="mt-0.5 block text-xs text-slate-400">
+                            {formatTime(todo.createdAt)}
+                          </span>
+                        )}
+                      </div>
 
                       {/* 삭제 */}
                       <button
