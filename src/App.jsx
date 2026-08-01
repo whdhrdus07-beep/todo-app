@@ -10,13 +10,31 @@ const FILTERS = [
   { key: 'completed', label: '완료' },
 ]
 
+// 우선순위 종류: 높음 / 보통 / 낮음
+const PRIORITIES = [
+  { key: 'high', label: '🔴 높음', dot: '🔴', badge: 'bg-rose-100 text-rose-700 ring-rose-200' },
+  { key: 'medium', label: '🟡 보통', dot: '🟡', badge: 'bg-amber-100 text-amber-700 ring-amber-200' },
+  { key: 'low', label: '🟢 낮음', dot: '🟢', badge: 'bg-emerald-100 text-emerald-700 ring-emerald-200' },
+]
+
+// 구버전 데이터 호환: priority가 없거나 알 수 없는 값이면 '보통'으로 정규화한다.
+function normalizePriority(p) {
+  return PRIORITIES.some((pr) => pr.key === p) ? p : 'medium'
+}
+
+// 우선순위 메타(레이블/배지 색)를 찾는다. 값이 없으면 '보통' 메타를 반환.
+const priorityOf = (key) =>
+  PRIORITIES.find((p) => p.key === key) ?? PRIORITIES[1]
+
 // localStorage에서 초기 할 일 목록을 불러온다.
 function loadTodos() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return []
     const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed : []
+    if (!Array.isArray(parsed)) return []
+    // priority가 없는 구버전 항목을 '보통'으로 채운다.
+    return parsed.map((t) => ({ ...t, priority: normalizePriority(t.priority) }))
   } catch {
     return []
   }
@@ -49,6 +67,7 @@ function App() {
   const [filter, setFilter] = useState('all')
   const [editingId, setEditingId] = useState(null)
   const [editText, setEditText] = useState('')
+  const [priority, setPriority] = useState('medium')
 
   // 할 일이 바뀔 때마다 localStorage에 저장한다.
   useEffect(() => {
@@ -59,7 +78,7 @@ function App() {
     const value = text.trim()
     if (!value) return
     setTodos((prev) => [
-      { id: crypto.randomUUID(), text: value, completed: false, createdAt: Date.now() },
+      { id: crypto.randomUUID(), text: value, completed: false, createdAt: Date.now(), priority },
       ...prev,
     ])
     setText('')
@@ -145,6 +164,19 @@ function App() {
               placeholder="새 할 일을 입력하세요…"
               className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm text-slate-700 outline-none transition placeholder:text-slate-400 focus:border-indigo-400 focus:bg-white focus:ring-4 focus:ring-indigo-100"
             />
+            {/* 우선순위 선택 */}
+            <select
+              value={priority}
+              onChange={(e) => setPriority(e.target.value)}
+              aria-label="우선순위"
+              className="shrink-0 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-700 outline-none transition focus:border-indigo-400 focus:bg-white focus:ring-4 focus:ring-indigo-100"
+            >
+              {PRIORITIES.map((p) => (
+                <option key={p.key} value={p.key}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
             <button
               type="submit"
               disabled={!text.trim()}
@@ -238,15 +270,26 @@ function App() {
                         title="더블클릭하여 수정"
                         className="min-w-0 flex-1"
                       >
-                        <span
-                          className={
-                            'block break-words text-sm sm:text-base ' +
-                            (todo.completed
-                              ? 'text-slate-400 line-through'
-                              : 'text-slate-700')
-                          }
-                        >
-                          {todo.text}
+                        <span className="flex items-center gap-2">
+                          {/* 우선순위 Badge */}
+                          <span
+                            className={
+                              'shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ring-1 ' +
+                              priorityOf(todo.priority).badge
+                            }
+                          >
+                            {priorityOf(todo.priority).label}
+                          </span>
+                          <span
+                            className={
+                              'min-w-0 break-words text-sm sm:text-base ' +
+                              (todo.completed
+                                ? 'text-slate-400 line-through'
+                                : 'text-slate-700')
+                            }
+                          >
+                            {todo.text}
+                          </span>
                         </span>
                         {todo.createdAt && (
                           <span className="mt-0.5 block text-xs text-slate-400">
