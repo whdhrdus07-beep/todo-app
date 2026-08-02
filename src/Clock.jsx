@@ -14,7 +14,10 @@ function Clock() {
     return () => clearInterval(timerId)
   }, [])
 
-  const time = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`
+  // 12시간제 + 오전/오후 표시
+  const hours = now.getHours()
+  const ampm = hours < 12 ? '오전' : '오후'
+  const time = `${pad(hours % 12 || 12)}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`
   const date = new Intl.DateTimeFormat('ko-KR', {
     year: 'numeric',
     month: 'long',
@@ -27,6 +30,7 @@ function Clock() {
       <div className="inline-flex flex-col items-center gap-1 rounded-2xl bg-white/70 px-6 py-3 shadow-sm ring-1 ring-slate-200/60 backdrop-blur">
         <div className="flex items-center gap-2 font-mono text-2xl font-semibold tabular-nums tracking-[0.1em] text-slate-700">
           <span className="h-2 w-2 animate-pulse rounded-full bg-indigo-500" />
+          <span className="text-sm font-semibold text-slate-400">{ampm}</span>
           {time}
         </div>
         <div className="text-xs text-slate-400">{date}</div>
