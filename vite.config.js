@@ -3,6 +3,8 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
 // https://vite.dev/config/
+// base: './' — GitHub Pages(/todo-app/)와 Capacitor(file://) 양쪽에서 안전한 상대 경로
 export default defineConfig({
+  base: './',
   plugins: [react(), tailwindcss()],
 })

@@ -1,129 +1,196 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Clock from './Clock.jsx'
+import FocusTimer from './FocusTimer.jsx'
+import TodoItem from './TodoItem.jsx'
+import {
+  IconCheck,
+  IconDownload,
+  IconUpload,
+  IconPlus,
+  IconSearch,
+  IconInbox,
+  IconClose,
+} from './icons.jsx'
+import {
+  STORAGE_KEY,
+  PRIORITIES,
+  TAG_PRESETS,
+  SORTS,
+  STATUS_FILTERS,
+  loadTodos,
+  normalizeTodo,
+  makeId,
+  nextPriorityKey,
+  sortTodos,
+  nextDueForRepeat,
+  formatDueDate,
+  todayStr,
+} from './todoUtils.js'
 
-const STORAGE_KEY = 'todo-app:todos'
-
-// 필터 종류: 전체 / 진행 중 / 완료
-const FILTERS = [
-  { key: 'all', label: '전체' },
-  { key: 'active', label: '진행 중' },
-  { key: 'completed', label: '완료' },
-]
-
-// 우선순위 종류: 높음 / 보통 / 낮음
-const PRIORITIES = [
-  { key: 'high', label: '🔴 높음', dot: '🔴', badge: 'bg-rose-100 text-rose-700 ring-rose-200' },
-  { key: 'medium', label: '🟡 보통', dot: '🟡', badge: 'bg-amber-100 text-amber-700 ring-amber-200' },
-  { key: 'low', label: '🟢 낮음', dot: '🟢', badge: 'bg-emerald-100 text-emerald-700 ring-emerald-200' },
-]
-
-// 구버전 데이터 호환: priority가 없거나 알 수 없는 값이면 '보통'으로 정규화한다.
-function normalizePriority(p) {
-  return PRIORITIES.some((pr) => pr.key === p) ? p : 'medium'
+const PRIORITY_CHIP_ACTIVE = {
+  high: 'bg-coral/20 text-coral ring-coral/50',
+  medium: 'bg-gold/15 text-gold ring-gold/45',
+  low: 'bg-emerald-400/15 text-emerald-300 ring-emerald-400/40',
 }
 
-// 우선순위 메타(레이블/배지 색)를 찾는다. 값이 없으면 '보통' 메타를 반환.
-const priorityOf = (key) =>
-  PRIORITIES.find((p) => p.key === key) ?? PRIORITIES[1]
-
-// 우선순위를 한 단계씩 순환: high → medium → low → high
-const nextPriorityKey = (key) => {
-  const i = PRIORITIES.findIndex((p) => p.key === key)
-  return PRIORITIES[(i + 1) % PRIORITIES.length].key
-}
-
-// localStorage에서 초기 할 일 목록을 불러온다.
-function loadTodos() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return []
-    const parsed = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-    // priority가 없는 구버전 항목을 '보통'으로 채운다.
-    return parsed.map((t) => ({ ...t, priority: normalizePriority(t.priority) }))
-  } catch {
-    return []
-  }
-}
-
-// 기준 시각 기준으로 createdAt을 보기 좋게 포맷한다.
-// createdAt이 없거나 falsy면 빈 문자열을 반환(구버전 데이터 호환).
-const MINUTE = 60 * 1000
-const HOUR = 60 * MINUTE
-const DAY = 24 * HOUR
-function formatTime(ts) {
-  if (!ts) return ''
-  const diff = Date.now() - ts
-  if (diff < MINUTE) return '방금 전'
-  if (diff < HOUR) return `${Math.floor(diff / MINUTE)}분 전`
-  if (diff < DAY) return `${Math.floor(diff / HOUR)}시간 전`
-  // 24시간을 넘기면 'M월 D일 HH:mm' 절대 시간으로 표시
-  return new Intl.DateTimeFormat('ko-KR', {
-    month: 'long',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(new Date(ts))
-}
+const CHIP_BTN =
+  'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium ring-1 transition active:scale-95 '
 
 function App() {
   const [todos, setTodos] = useState(loadTodos)
+  const [now, setNow] = useState(() => Date.now())
+
+  // 추가 폼
   const [text, setText] = useState('')
-  const [filter, setFilter] = useState('all')
+  const [priority, setPriority] = useState('medium')
+  const [dueDate, setDueDate] = useState('')
+  const [tag, setTag] = useState('')
+  const [repeat, setRepeat] = useState('none')
+
+  // 목록 도구
+  const [statusFilter, setStatusFilter] = useState('all')
+  const [priorityFilter, setPriorityFilter] = useState('all')
+  const [tagFilter, setTagFilter] = useState('all')
+  const [query, setQuery] = useState('')
+  const [sort, setSort] = useState('manual')
+
+  // 인라인 수정 · 펼침
   const [editingId, setEditingId] = useState(null)
   const [editText, setEditText] = useState('')
-  const [priority, setPriority] = useState('medium')
+  const [expandedId, setExpandedId] = useState(null)
 
-  // 할 일이 바뀔 때마다 localStorage에 저장한다.
+  // 토스트 · 가져오기 확인
+  const [toast, setToast] = useState(null)
+  const [importPending, setImportPending] = useState(null)
+  const fileInputRef = useRef(null)
+  const toastTimer = useRef(null)
+
+  // 할 일이 바뀔 때마다 localStorage(todo-app:todos)에 저장한다.
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(todos))
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(todos))
+    } catch {
+      /* 저장 공간이 가득 찬 경우는 조용히 넘어간다 */
+    }
   }, [todos])
 
-  const addTodo = () => {
+  // 상대 시간·D-day가 시간이 지나도 맞도록 30초마다 기준 시각을 갱신한다.
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 30000)
+    return () => clearInterval(id)
+  }, [])
+
+  useEffect(() => () => clearTimeout(toastTimer.current), [])
+
+  const today = useMemo(() => todayStr(new Date(now)), [now])
+
+  const showToast = useCallback((msg) => {
+    setToast({ msg, key: Date.now() })
+    clearTimeout(toastTimer.current)
+    toastTimer.current = setTimeout(() => setToast(null), 2800)
+  }, [])
+
+  // ---- 추가 ----
+  const handleAdd = (e) => {
+    e.preventDefault()
     const value = text.trim()
     if (!value) return
-    setTodos((prev) => [
-      { id: crypto.randomUUID(), text: value, completed: false, createdAt: Date.now(), priority },
-      ...prev,
-    ])
+    const item = {
+      id: makeId(),
+      text: value,
+      completed: false,
+      createdAt: Date.now(),
+      priority,
+      dueDate: dueDate || null,
+      tag: tag.trim(),
+      memo: '',
+      subtasks: [],
+      repeat,
+    }
+    setTodos((prev) => [item, ...prev])
     setText('')
+    setDueDate('')
+    setTag('')
+    setRepeat('none')
   }
 
-  const toggleTodo = (id) =>
+  // ---- 완료 체크 (+ 반복 루틴이면 다음 회차 생성) ----
+  const toggleTodo = (id) => {
+    const target = todos.find((t) => t.id === id)
+    if (!target) return
+    const willComplete = !target.completed
     setTodos((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, completed: !t.completed } : t)),
+      prev.map((t) => (t.id === id ? { ...t, completed: willComplete } : t)),
     )
 
-  // 배지 클릭 시 우선순위를 한 단계 순환한다.
-  const cyclePriority = (id) =>
+    if (willComplete && target.repeat !== 'none') {
+      const nextDue = nextDueForRepeat(target.dueDate, target.repeat)
+      const next = {
+        ...target,
+        id: makeId(),
+        completed: false,
+        createdAt: Date.now(),
+        dueDate: nextDue,
+        subtasks: (target.subtasks ?? []).map((s) => ({
+          ...s,
+          id: makeId(),
+          done: false,
+        })),
+      }
+      setTodos((prev) => [next, ...prev])
+      showToast(
+        `🔁 ${target.repeat === 'daily' ? '매일' : '매주'} 루틴 · 다음 회차를 ${formatDueDate(nextDue)}로 만들었어요`,
+      )
+    }
+  }
+
+  const cyclePriority = useCallback((id) => {
     setTodos((prev) =>
       prev.map((t) =>
         t.id === id ? { ...t, priority: nextPriorityKey(t.priority) } : t,
       ),
     )
+  }, [])
 
-  const deleteTodo = (id) =>
+  const updateTodo = useCallback((id, patch) => {
+    setTodos((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)))
+  }, [])
+
+  const deleteTodo = (id) => {
     setTodos((prev) => prev.filter((t) => t.id !== id))
-
-  const clearCompleted = () =>
-    setTodos((prev) => prev.filter((t) => !t.completed))
-
-  // 항목 더블클릭 시 수정 모드 진입
-  const startEdit = (todo) => {
-    setEditingId(todo.id)
-    setEditText(todo.text)
+    setExpandedId((prev) => (prev === id ? null : prev))
+    setEditingId((prev) => (prev === id ? null : prev))
   }
 
-  // 수정 확정: Enter 또는 외부 클릭(blur) 시 호출. 빈 문자열이면 원래 유지.
+  const clearCompleted = () => {
+    const count = todos.filter((t) => t.completed).length
+    if (count === 0) return
+    setTodos((prev) => prev.filter((t) => !t.completed))
+    setExpandedId((prev) => {
+      const target = todos.find((t) => t.id === prev)
+      return target?.completed ? null : prev
+    })
+    showToast(`🧹 완료 항목 ${count}개를 정리했어요`)
+  }
+
+  // ---- 인라인 수정 ----
   const skipBlurCommitRef = useRef(false)
+
+  const startEdit = useCallback(
+    (todo) => {
+      setEditingId(todo.id)
+      setEditText(todo.text)
+    },
+    [],
+  )
+
   const commitEdit = () => {
     if (skipBlurCommitRef.current) {
       skipBlurCommitRef.current = false
       return
     }
     const value = editText.trim()
-    if (value) {
+    if (value && editingId != null) {
       setTodos((prev) =>
         prev.map((t) => (t.id === editingId ? { ...t, text: value } : t)),
       )
@@ -132,241 +199,660 @@ function App() {
     setEditText('')
   }
 
-  // 수정 취소: Esc
   const cancelEdit = () => {
     skipBlurCommitRef.current = true
     setEditingId(null)
     setEditText('')
   }
 
-  // 선택한 필터에 맞춰 보여줄 목록
-  const visibleTodos = useMemo(() => {
-    if (filter === 'active') return todos.filter((t) => !t.completed)
-    if (filter === 'completed') return todos.filter((t) => t.completed)
-    return todos
-  }, [todos, filter])
+  // ---- 순서 직접 이동 (내 순서 정렬일 때 보이는 이웃과 자리를 바꾼다) ----
+  const moveTodo = useCallback(
+    (id, dir, orderedIds) => {
+      const vi = orderedIds.indexOf(id)
+      const vj = vi + dir
+      if (vi < 0 || vj < 0 || vj >= orderedIds.length) return
+      const otherId = orderedIds[vj]
+      setTodos((prev) => {
+        const arr = [...prev]
+        const a = arr.findIndex((t) => t.id === id)
+        const b = arr.findIndex((t) => t.id === otherId)
+        if (a < 0 || b < 0) return prev
+        ;[arr[a], arr[b]] = [arr[b], arr[a]]
+        return arr
+      })
+    },
+    [],
+  )
 
-  const remaining = todos.filter((t) => !t.completed).length
-  const completedCount = todos.length - remaining
+  // ---- JSON 백업 / 복원 ----
+  const exportJson = () => {
+    const payload = {
+      app: 'todo-app',
+      version: 2,
+      exportedAt: new Date().toISOString(),
+      todos,
+    }
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json',
+    })
+    const url = URL.createObjectURL(blob)
+    const d = new Date()
+    const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `todo-app-backup-${stamp}.json`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1500)
+    showToast(`💾 JSON 백업을 내려받았어요 (${todos.length}개)`)
+  }
+
+  const handleImportFile = async (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    try {
+      const raw = await file.text()
+      const parsed = JSON.parse(raw)
+      const list = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(parsed?.todos)
+          ? parsed.todos
+          : null
+      if (!list) throw new Error('invalid')
+      const items = list.map(normalizeTodo).filter(Boolean)
+      if (items.length === 0) {
+        showToast('가져올 항목이 없어요')
+        return
+      }
+      setImportPending({ items, fileName: file.name })
+    } catch {
+      showToast('JSON 파일을 읽을 수 없어요. 백업 파일인지 확인해 주세요')
+    }
+  }
+
+  const applyImport = (mode) => {
+    if (!importPending) return
+    const { items } = importPending
+    if (mode === 'replace') {
+      setTodos(items)
+      setExpandedId(null)
+      setEditingId(null)
+      showToast(`📥 ${items.length}개 항목으로 복원했어요`)
+    } else {
+      const seen = new Set(todos.map((t) => t.id))
+      const incoming = []
+      for (const item of items) {
+        if (seen.has(item.id)) continue
+        seen.add(item.id)
+        incoming.push(item)
+      }
+      setTodos((prev) => [...prev, ...incoming])
+      showToast(`📥 ${incoming.length}개 항목을 목록에 합쳤어요`)
+    }
+    setImportPending(null)
+  }
+
+  // ---- 필터 · 정렬 ----
+  const tags = useMemo(
+    () => Array.from(new Set(todos.map((t) => t.tag).filter(Boolean))),
+    [todos],
+  )
+  const effectiveTag = tagFilter !== 'all' && tags.includes(tagFilter) ? tagFilter : 'all'
+
+  const visibleTodos = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    const filtered = todos.filter((t) => {
+      if (statusFilter === 'active' && t.completed) return false
+      if (statusFilter === 'completed' && !t.completed) return false
+      if (priorityFilter !== 'all' && t.priority !== priorityFilter) return false
+      if (effectiveTag !== 'all' && t.tag !== effectiveTag) return false
+      if (q) {
+        const hay = `${t.text} ${t.tag} ${t.memo}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
+      return true
+    })
+    return sortTodos(filtered, sort)
+  }, [todos, statusFilter, priorityFilter, effectiveTag, query, sort])
+
+  const visibleIds = useMemo(() => visibleTodos.map((t) => t.id), [visibleTodos])
+
+  const total = todos.length
+  const completedCount = todos.filter((t) => t.completed).length
+  const activeCount = total - completedCount
+  const pct = total > 0 ? Math.round((completedCount / total) * 100) : 0
+  const statusCounts = {
+    all: total,
+    active: activeCount,
+    completed: completedCount,
+  }
+
+  const hasFilter =
+    statusFilter !== 'all' ||
+    priorityFilter !== 'all' ||
+    effectiveTag !== 'all' ||
+    query.trim() !== ''
 
   return (
-    <div className="min-h-full bg-gradient-to-br from-slate-100 via-indigo-50 to-slate-100 px-4 py-8 sm:px-6 lg:px-8">
-      <div className="mx-auto w-full max-w-xl">
-        {/* 헤더 */}
-        <header className="mb-6 text-center">
-          <h1 className="text-3xl font-bold tracking-tight text-slate-800 sm:text-4xl">
-            📝 할 일 관리
-          </h1>
-          <p className="mt-2 text-sm text-slate-500">
-            오늘 해야 할 일을 적고 하나씩 지워보세요.
-          </p>
+    <div className="relative min-h-screen px-3 pb-14 pt-5 sm:px-6 sm:pt-10">
+      <div aria-hidden="true" className="atelier-bg" />
+      <div className="relative z-10 mx-auto flex w-full max-w-3xl flex-col gap-3.5 sm:gap-4">
+        {/* ───── 헤더 ───── */}
+        <header className="atelier-card relative overflow-hidden rounded-3xl p-5 sm:p-7">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -right-20 -top-24 h-60 w-60 rounded-full bg-aqua/20 blur-3xl"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -bottom-28 left-1/4 h-52 w-52 rounded-full bg-violet/15 blur-3xl"
+          />
+
+          <div className="relative flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
+            <div className="min-w-0">
+              <div className="flex items-center gap-3">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-aqua to-mint text-ink shadow-lg shadow-aqua/25">
+                  <IconCheck className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold tracking-[0.26em] text-aqua/80">
+                    TODO ATELIER
+                  </p>
+                  <h1 className="mt-0.5 text-2xl font-extrabold tracking-tight text-mist sm:text-3xl">
+                    할 일 아틀리에
+                  </h1>
+                </div>
+              </div>
+              <p className="mt-3 text-sm leading-relaxed text-muted">
+                오늘의 할 일을 차분히 정리하고, 하나씩 가볍게 지워보세요.
+              </p>
+            </div>
+
+            <Clock />
+          </div>
+
+          {/* 진행률 */}
+          <div className="relative mt-6">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div className="grid flex-1 grid-cols-3 gap-2 sm:flex sm:flex-none sm:gap-2.5">
+                <div className="rounded-xl bg-white/[0.04] px-3 py-2 ring-1 ring-line">
+                  <p className="text-[11px] text-muted">전체</p>
+                  <p
+                    className="text-xl font-bold tabular-nums text-mist"
+                    data-testid="stat-total"
+                  >
+                    {total}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-aqua/[0.07] px-3 py-2 ring-1 ring-aqua/20">
+                  <p className="text-[11px] text-aqua/80">진행 중</p>
+                  <p
+                    className="text-xl font-bold tabular-nums text-aqua"
+                    data-testid="stat-active"
+                  >
+                    {activeCount}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-mint/[0.07] px-3 py-2 ring-1 ring-mint/20">
+                  <p className="text-[11px] text-mint/80">완료</p>
+                  <p
+                    className="text-xl font-bold tabular-nums text-mint"
+                    data-testid="stat-done"
+                  >
+                    {completedCount}
+                  </p>
+                </div>
+              </div>
+
+              <div className="ml-auto text-right">
+                <p className="text-[10px] font-semibold tracking-[0.22em] text-muted">
+                  PROGRESS
+                </p>
+                <p
+                  className="bg-gradient-to-r from-aqua to-mint bg-clip-text text-2xl font-extrabold leading-tight tabular-nums text-transparent"
+                  data-testid="progress-pct"
+                >
+                  {pct}%
+                </p>
+              </div>
+            </div>
+
+            <div
+              className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-white/5 ring-1 ring-line"
+              role="progressbar"
+              aria-label="오늘의 진행률"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={pct}
+            >
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-aqua via-sky-400 to-mint transition-[width] duration-500 ease-out"
+                style={{ width: `${pct}%` }}
+                data-testid="progress-bar"
+              />
+            </div>
+          </div>
         </header>
 
-        <div className="rounded-2xl bg-white p-5 shadow-lg shadow-slate-200/60 ring-1 ring-slate-100 sm:p-7">
-          {/* 입력 폼 */}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              addTodo()
-            }}
-            className="flex items-center gap-2"
-          >
+        {/* ───── 집중 타이머 ───── */}
+        <FocusTimer todos={todos} notify={showToast} />
+
+        {/* ───── 할 일 추가 ───── */}
+        <form
+          onSubmit={handleAdd}
+          aria-label="할 일 추가"
+          className="atelier-card rounded-2xl p-4 sm:p-5"
+        >
+          <div className="flex flex-col gap-2 sm:flex-row">
             <input
               type="text"
+              aria-label="할 일 입력"
               value={text}
               onChange={(e) => setText(e.target.value)}
               placeholder="새 할 일을 입력하세요…"
-              className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm text-slate-700 outline-none transition placeholder:text-slate-400 focus:border-indigo-400 focus:bg-white focus:ring-4 focus:ring-indigo-100"
+              autoComplete="off"
+              className="h-12 min-w-0 flex-1 rounded-xl border border-line bg-ink-2/70 px-4 text-[15px] text-mist outline-none transition placeholder:text-muted/60 focus:border-aqua/60 focus:ring-4 focus:ring-aqua/10"
             />
-            {/* 우선순위 선택 */}
-            <select
-              value={priority}
-              onChange={(e) => setPriority(e.target.value)}
-              aria-label="우선순위"
-              className="shrink-0 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-700 outline-none transition focus:border-indigo-400 focus:bg-white focus:ring-4 focus:ring-indigo-100"
-            >
-              {PRIORITIES.map((p) => (
-                <option key={p.key} value={p.key}>
-                  {p.label}
-                </option>
-              ))}
-            </select>
             <button
               type="submit"
               disabled={!text.trim()}
-              className="shrink-0 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-indigo-200 disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex h-12 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-aqua to-mint px-5 text-sm font-bold text-ink shadow-lg shadow-aqua/20 transition hover:brightness-110 active:scale-[0.98] disabled:opacity-35 disabled:shadow-none"
             >
+              <IconPlus className="h-4 w-4" />
               추가
             </button>
-          </form>
-
-          {/* 필터 */}
-          <div className="mt-5 flex items-center justify-between">
-            <div className="flex gap-1 rounded-xl bg-slate-100 p-1">
-              {FILTERS.map((f) => (
-                <button
-                  key={f.key}
-                  onClick={() => setFilter(f.key)}
-                  className={
-                    'rounded-lg px-3 py-1.5 text-xs font-medium transition sm:text-sm ' +
-                    (filter === f.key
-                      ? 'bg-white text-indigo-600 shadow-sm'
-                      : 'text-slate-500 hover:text-slate-700')
-                  }
-                >
-                  {f.label}
-                </button>
-              ))}
-            </div>
           </div>
 
-          {/* 목록 */}
-          <ul className="mt-4 space-y-2">
-            {visibleTodos.length === 0 ? (
-              <li className="rounded-xl border border-dashed border-slate-200 py-10 text-center text-sm text-slate-400">
-                {todos.length === 0
-                  ? '아직 할 일이 없어요. 위에서 추가해 보세요! ✨'
-                  : '이 필터에 해당하는 할 일이 없어요.'}
-              </li>
-            ) : (
-              visibleTodos.map((todo) => (
-                <li
-                  key={todo.id}
-                  className="group flex items-center gap-3 rounded-xl border border-slate-100 bg-white px-3 py-3 transition hover:border-indigo-200 hover:bg-indigo-50/40"
-                >
-                  {editingId === todo.id ? (
-                    <input
-                      type="text"
-                      value={editText}
-                      onChange={(e) => setEditText(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') commitEdit()
-                        else if (e.key === 'Escape') cancelEdit()
-                      }}
-                      onBlur={commitEdit}
-                      ref={(input) => {
-                        if (input) {
-                          input.focus()
-                          input.select()
-                        }
-                      }}
-                      className="min-w-0 flex-1 rounded-lg border border-indigo-300 bg-white px-3 py-1.5 text-sm text-slate-700 outline-none transition focus:ring-4 focus:ring-indigo-100 sm:text-base"
-                    />
-                  ) : (
-                    <>
-                      {/* 완료 체크 */}
-                      <button
-                        onClick={() => toggleTodo(todo.id)}
-                        aria-label={todo.completed ? '완료 취소' : '완료 처리'}
-                        className={
-                          'flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 transition ' +
-                          (todo.completed
-                            ? 'border-indigo-600 bg-indigo-600 text-white'
-                            : 'border-slate-300 text-transparent hover:border-indigo-400')
-                        }
-                      >
-                        <svg
-                          viewBox="0 0 20 20"
-                          fill="currentColor"
-                          className="h-3.5 w-3.5"
-                        >
-                          <path
-                            fillRule="evenodd"
-                            clipRule="evenodd"
-                            d="M16.7 5.3a1 1 0 0 1 0 1.4l-7.5 7.5a1 1 0 0 1-1.4 0L3.3 9.7a1 1 0 1 1 1.4-1.4l3.1 3.1 6.8-6.8a1 1 0 0 1 1.4 0Z"
-                          />
-                        </svg>
-                      </button>
-
-                      {/* 텍스트 — 더블클릭하여 수정 */}
-                      <div
-                        onDoubleClick={() => startEdit(todo)}
-                        title="더블클릭하여 수정"
-                        className="min-w-0 flex-1"
-                      >
-                        <span className="flex items-center gap-2">
-                          {/* 우선순위 Badge — 클릭하면 high → medium → low → high 순환 */}
-                          <button
-                            type="button"
-                            onClick={() => cyclePriority(todo.id)}
-                            onDoubleClick={(e) => e.stopPropagation()}
-                            aria-label="우선순위 변경"
-                            title="클릭하여 우선순위 변경"
-                            className={
-                              'shrink-0 cursor-pointer rounded-full px-2 py-0.5 text-xs font-medium ring-1 transition hover:ring-2 ' +
-                              priorityOf(todo.priority).badge
-                            }
-                          >
-                            {priorityOf(todo.priority).label}
-                          </button>
-                          <span
-                            className={
-                              'min-w-0 break-words text-sm sm:text-base ' +
-                              (todo.completed
-                                ? 'text-slate-400 line-through'
-                                : 'text-slate-700')
-                            }
-                          >
-                            {todo.text}
-                          </span>
-                        </span>
-                        {todo.createdAt && (
-                          <span className="mt-0.5 block text-xs text-slate-400">
-                            {formatTime(todo.createdAt)}
-                          </span>
-                        )}
-                      </div>
-
-                      {/* 삭제 */}
-                      <button
-                        onClick={() => deleteTodo(todo.id)}
-                        aria-label="삭제"
-                        className="shrink-0 rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-100 hover:text-rose-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-200"
-                      >
-                        <svg
-                          viewBox="0 0 20 20"
-                          fill="currentColor"
-                          className="h-4 w-4"
-                        >
-                          <path
-                            fillRule="evenodd"
-                            clipRule="evenodd"
-                            d="M8 3a1 1 0 0 0-1 1v1H4a1 1 0 1 0 0 2h12a1 1 0 1 0 0-2h-3V4a1 1 0 0 0-1-1H8Zm-2 6a1 1 0 0 1 1 1v6a1 1 0 1 0 2 0v-6a1 1 0 1 1 2 0v6a1 1 0 1 0 2 0v-6a1 1 0 1 1 2 0v6a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-6a1 1 0 0 1 1-1h1Z"
-                          />
-                        </svg>
-                      </button>
-                    </>
-                  )}
-                </li>
-              ))
-            )}
-          </ul>
-
-          {/* 하단 요약 */}
-          {todos.length > 0 && (
-            <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-4 text-xs text-slate-500">
-              <span>
-                남은 할 일 <strong className="text-slate-700">{remaining}</strong>개
-              </span>
-              {completedCount > 0 && (
-                <button
-                  onClick={clearCompleted}
-                  className="font-medium text-slate-500 transition hover:text-rose-600"
-                >
-                  완료된 항목 삭제 ({completedCount})
-                </button>
-              )}
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            {/* 우선순위 칩 */}
+            <div
+              className="flex items-center gap-1.5"
+              role="group"
+              aria-label="우선순위 선택"
+            >
+              {PRIORITIES.map((p) => {
+                const active = priority === p.key
+                return (
+                  <button
+                    key={p.key}
+                    type="button"
+                    aria-pressed={active}
+                    data-testid={`add-priority-${p.key}`}
+                    onClick={() => setPriority(p.key)}
+                    className={
+                      'inline-flex h-9 items-center gap-1 rounded-full px-3 text-xs font-semibold ring-1 transition active:scale-95 ' +
+                      (active
+                        ? PRIORITY_CHIP_ACTIVE[p.key]
+                        : 'bg-white/[0.04] text-muted ring-line hover:text-mist')
+                    }
+                  >
+                    <span aria-hidden="true">{p.emoji}</span>
+                    {p.label}
+                  </button>
+                )
+              })}
             </div>
-          )}
+
+            <span className="mx-0.5 hidden h-5 w-px bg-line sm:block" aria-hidden="true" />
+
+            {/* 마감일 */}
+            <label className="flex items-center gap-1.5 rounded-xl border border-line bg-ink-2/70 px-2.5 text-xs text-muted focus-within:border-aqua/60 focus-within:ring-2 focus-within:ring-aqua/15">
+              <span className="sr-only">마감일</span>
+              <input
+                type="date"
+                aria-label="마감일"
+                value={dueDate}
+                onChange={(e) => setDueDate(e.target.value)}
+                className="h-9 bg-transparent text-xs text-mist outline-none"
+              />
+            </label>
+
+            {/* 태그 */}
+            <input
+              type="text"
+              aria-label="태그"
+              list="tag-presets"
+              value={tag}
+              onChange={(e) => setTag(e.target.value)}
+              placeholder="태그 (선택)"
+              maxLength={16}
+              className="h-9 w-28 min-w-0 rounded-xl border border-line bg-ink-2/70 px-3 text-xs text-mist outline-none transition placeholder:text-muted/60 focus:border-aqua/60 focus:ring-2 focus:ring-aqua/15"
+            />
+            <datalist id="tag-presets">
+              {TAG_PRESETS.map((t) => (
+                <option key={t} value={t} />
+              ))}
+            </datalist>
+
+            {/* 반복 */}
+            <select
+              aria-label="반복"
+              value={repeat}
+              onChange={(e) => setRepeat(e.target.value)}
+              className="h-9 rounded-xl border border-line bg-ink-2/70 px-2.5 text-xs text-mist outline-none transition focus:border-aqua/60 focus:ring-2 focus:ring-aqua/15"
+            >
+              <option value="none">반복 없음</option>
+              <option value="daily">매일 반복</option>
+              <option value="weekly">매주 반복</option>
+            </select>
+          </div>
+        </form>
+
+        {/* ───── 필터 · 검색 · 정렬 ───── */}
+        <section
+          aria-label="목록 도구"
+          className="atelier-card rounded-2xl p-4 sm:p-5"
+        >
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <div
+              className="flex shrink-0 gap-1 rounded-xl bg-white/5 p-1 ring-1 ring-line"
+              role="group"
+              aria-label="상태 필터"
+            >
+              {STATUS_FILTERS.map((f) => {
+                const active = statusFilter === f.key
+                return (
+                  <button
+                    key={f.key}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setStatusFilter(f.key)}
+                    className={
+                      'inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition sm:text-sm ' +
+                      (active
+                        ? 'bg-gradient-to-r from-aqua/20 to-mint/15 text-aqua shadow-sm ring-1 ring-aqua/25'
+                        : 'text-muted hover:text-mist')
+                    }
+                  >
+                    {f.label}
+                    <span
+                      className={
+                        'rounded-md px-1.5 py-0.5 text-[10px] tabular-nums ' +
+                        (active ? 'bg-aqua/15 text-aqua' : 'bg-white/5 text-muted')
+                      }
+                    >
+                      {statusCounts[f.key]}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+
+            <div className="relative min-w-0 flex-1">
+              <IconSearch className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
+              <input
+                type="search"
+                aria-label="검색"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="검색 — 할 일 · 태그 · 메모"
+                className="h-10 w-full rounded-xl border border-line bg-ink-2/70 pl-9 pr-3 text-sm text-mist outline-none transition placeholder:text-muted/60 focus:border-aqua/60 focus:ring-2 focus:ring-aqua/15"
+              />
+            </div>
+
+            <select
+              aria-label="정렬"
+              value={sort}
+              onChange={(e) => setSort(e.target.value)}
+              className="h-10 shrink-0 rounded-xl border border-line bg-ink-2/70 px-3 text-sm text-mist outline-none transition focus:border-aqua/60 focus:ring-2 focus:ring-aqua/15"
+            >
+              {SORTS.map((s) => (
+                <option key={s.key} value={s.key}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center gap-1.5">
+            <span className="mr-0.5 text-[11px] font-semibold text-muted">우선순위</span>
+            <button
+              type="button"
+              aria-pressed={priorityFilter === 'all'}
+              onClick={() => setPriorityFilter('all')}
+              className={
+                CHIP_BTN +
+                (priorityFilter === 'all'
+                  ? 'bg-aqua/15 text-aqua ring-aqua/30'
+                  : 'bg-white/[0.04] text-muted ring-line hover:text-mist')
+              }
+            >
+              전체
+            </button>
+            {PRIORITIES.map((p) => (
+              <button
+                key={p.key}
+                type="button"
+                aria-pressed={priorityFilter === p.key}
+                data-testid={`filter-priority-${p.key}`}
+                onClick={() =>
+                  setPriorityFilter((prev) => (prev === p.key ? 'all' : p.key))
+                }
+                className={
+                  CHIP_BTN +
+                  (priorityFilter === p.key
+                    ? PRIORITY_CHIP_ACTIVE[p.key]
+                    : 'bg-white/[0.04] text-muted ring-line hover:text-mist')
+                }
+              >
+                <span aria-hidden="true">{p.emoji}</span>
+                {p.label}
+              </button>
+            ))}
+
+            {tags.length > 0 && (
+              <>
+                <span className="mx-1 h-4 w-px bg-line" aria-hidden="true" />
+                <span className="mr-0.5 text-[11px] font-semibold text-muted">태그</span>
+                <button
+                  type="button"
+                  aria-pressed={effectiveTag === 'all'}
+                  onClick={() => setTagFilter('all')}
+                  className={
+                    CHIP_BTN +
+                    (effectiveTag === 'all'
+                      ? 'bg-aqua/15 text-aqua ring-aqua/30'
+                      : 'bg-white/[0.04] text-muted ring-line hover:text-mist')
+                  }
+                >
+                  전체
+                </button>
+                {tags.map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    aria-pressed={effectiveTag === t}
+                    onClick={() => setTagFilter(t)}
+                    className={
+                      CHIP_BTN +
+                      (effectiveTag === t
+                        ? 'bg-violet/20 text-violet ring-violet/40'
+                        : 'bg-white/[0.04] text-muted ring-line hover:text-violet')
+                    }
+                  >
+                    #{t}
+                  </button>
+                ))}
+              </>
+            )}
+          </div>
+        </section>
+
+        {/* ───── 목록 ───── */}
+        {visibleTodos.length === 0 ? (
+          <div className="atelier-card flex flex-col items-center gap-2 rounded-2xl border-dashed px-4 py-12 text-center">
+            <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/[0.04] text-muted ring-1 ring-line">
+              <IconInbox className="h-6 w-6" />
+            </span>
+            <p className="text-sm text-muted" data-testid="empty-state">
+              {total === 0
+                ? '아직 할 일이 없어요. 위에서 첫 할 일을 추가해 보세요!'
+                : hasFilter
+                  ? '조건에 맞는 할 일이 없어요. 필터를 바꿔 보세요.'
+                  : '표시할 할 일이 없어요.'}
+            </p>
+          </div>
+        ) : (
+          <ul className="space-y-2.5" data-testid="todo-list" aria-label="할 일 목록">
+            {visibleTodos.map((todo, i) => (
+              <TodoItem
+                key={todo.id}
+                todo={todo}
+                today={today}
+                now={now}
+                expanded={expandedId === todo.id}
+                onToggleExpand={(id) =>
+                  setExpandedId((prev) => (prev === id ? null : id))
+                }
+                editing={editingId === todo.id}
+                editText={editText}
+                onEditChange={setEditText}
+                onStartEdit={() => startEdit(todo)}
+                onCommitEdit={commitEdit}
+                onCancelEdit={cancelEdit}
+                onToggle={toggleTodo}
+                onCyclePriority={cyclePriority}
+                onDelete={deleteTodo}
+                onUpdate={updateTodo}
+                canReorder={sort === 'manual'}
+                isFirst={i === 0}
+                isLast={i === visibleTodos.length - 1}
+                onMoveUp={() => moveTodo(todo.id, -1, visibleIds)}
+                onMoveDown={() => moveTodo(todo.id, 1, visibleIds)}
+              />
+            ))}
+          </ul>
+        )}
+
+        {/* ───── 하단 바: 정리 · 백업 ───── */}
+        <div className="atelier-card flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl px-4 py-3">
+          <span className="text-xs text-muted">
+            남은 할 일{' '}
+            <strong className="text-mist tabular-nums" data-testid="remaining-count">
+              {activeCount}
+            </strong>
+            개
+          </span>
+
+          <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            {completedCount > 0 && (
+              <button
+                type="button"
+                onClick={clearCompleted}
+                aria-label="완료 항목 정리"
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-coral/10 px-3 text-xs font-semibold text-coral ring-1 ring-coral/25 transition hover:bg-coral/20 active:scale-95"
+              >
+                완료 항목 정리 ({completedCount})
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={exportJson}
+              aria-label="JSON 내보내기"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-white/[0.04] px-3 text-xs font-semibold text-mist ring-1 ring-line transition hover:bg-white/10 active:scale-95"
+            >
+              <IconDownload className="h-3.5 w-3.5" />
+              내보내기
+            </button>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              aria-label="JSON 가져오기"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-white/[0.04] px-3 text-xs font-semibold text-mist ring-1 ring-line transition hover:bg-white/10 active:scale-95"
+            >
+              <IconUpload className="h-3.5 w-3.5" />
+              가져오기
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="application/json,.json"
+              aria-label="JSON 파일 선택"
+              data-testid="import-input"
+              className="hidden"
+              onChange={handleImportFile}
+            />
+          </div>
         </div>
 
-        <p className="mt-6 text-center text-xs text-slate-400">
-          데이터는 이 브라우저(localStorage)에만 저장됩니다.
+        <p className="text-center text-[11px] text-muted/70">
+          데이터는 이 브라우저(localStorage ·{' '}
+          <code className="font-mono text-muted">todo-app:todos</code>)에만 저장됩니다.
         </p>
-
-        {/* 실시간 디지털 시계 */}
-        <Clock />
       </div>
+
+      {/* 가져오기 확인 모달 */}
+      {importPending && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="JSON 복원"
+        >
+          <div className="fade-slide w-full max-w-sm rounded-2xl border border-line-strong bg-panel p-5 shadow-2xl shadow-black/60">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="text-base font-bold text-mist">JSON 복원</h2>
+                <p className="mt-1 break-all text-xs text-muted">
+                  {importPending.fileName} · {importPending.items.length}개 항목
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setImportPending(null)}
+                aria-label="닫기"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted transition hover:bg-white/10 hover:text-mist"
+              >
+                <IconClose className="h-4 w-4" />
+              </button>
+            </div>
+
+            <p className="mt-3 text-sm leading-relaxed text-muted">
+              가져온 항목을 지금 목록에 어떻게 반영할까요?
+            </p>
+
+            <div className="mt-4 grid gap-2">
+              <button
+                type="button"
+                onClick={() => applyImport('merge')}
+                className="h-11 rounded-xl bg-gradient-to-r from-aqua to-mint text-sm font-bold text-ink transition hover:brightness-110 active:scale-[0.98]"
+              >
+                기존 목록에 합치기
+              </button>
+              <button
+                type="button"
+                onClick={() => applyImport('replace')}
+                className="h-11 rounded-xl bg-coral/15 text-sm font-semibold text-coral ring-1 ring-coral/30 transition hover:bg-coral/25 active:scale-[0.98]"
+              >
+                현재 목록 교체
+              </button>
+              <button
+                type="button"
+                onClick={() => setImportPending(null)}
+                className="h-10 rounded-xl bg-white/[0.04] text-sm font-medium text-muted ring-1 ring-line transition hover:bg-white/10 hover:text-mist"
+              >
+                취소
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 토스트 */}
+      {toast && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-5 z-50 flex justify-center px-4">
+          <div
+            key={toast.key}
+            role="status"
+            data-testid="toast"
+            className="toast-up max-w-full rounded-2xl border border-line-strong bg-panel-2/95 px-4 py-2.5 text-center text-sm text-mist shadow-2xl shadow-black/50 backdrop-blur"
+          >
+            {toast.msg}
+          </div>
+        </div>
+      )}
     </div>
   )
 }
