@@ -84,11 +84,21 @@ function App() {
 
   const today = useMemo(() => todayStr(new Date(now)), [now])
 
-  const showToast = useCallback((msg) => {
-    setToast({ msg, key: Date.now() })
+  const showToast = useCallback((msg, options = {}) => {
+    const { actionLabel, onAction, duration = 2800 } = options
     clearTimeout(toastTimer.current)
-    toastTimer.current = setTimeout(() => setToast(null), 2800)
+    setToast({ msg, key: Date.now(), actionLabel, onAction })
+    toastTimer.current = setTimeout(() => setToast(null), duration)
   }, [])
+
+  const handleToastAction = () => {
+    if (!toast || !toast.onAction) return
+    const action = toast.onAction
+    clearTimeout(toastTimer.current)
+    setToast(null)
+    action()
+    showToast('↩️ 되돌렸어요', { duration: 2200 })
+  }
 
   // ---- 추가 ----
   const handleAdd = (e) => {
@@ -157,20 +167,53 @@ function App() {
   }, [])
 
   const deleteTodo = (id) => {
+    const index = todos.findIndex((t) => t.id === id)
+    if (index === -1) return
+    const removed = todos[index]
     setTodos((prev) => prev.filter((t) => t.id !== id))
     setExpandedId((prev) => (prev === id ? null : prev))
     setEditingId((prev) => (prev === id ? null : prev))
+    const label = removed.text.length > 16 ? removed.text.slice(0, 16) + '…' : removed.text
+    showToast(`🗑️ '${label}' 삭제했어요`, {
+      actionLabel: '되돌리기',
+      duration: 5000,
+      onAction: () => {
+        setTodos((prev) => {
+          if (prev.some((t) => t.id === removed.id)) return prev
+          const next = [...prev]
+          next.splice(Math.min(index, next.length), 0, removed)
+          return next
+        })
+      },
+    })
   }
 
   const clearCompleted = () => {
     const count = todos.filter((t) => t.completed).length
     if (count === 0) return
+    const snapshot = todos
     setTodos((prev) => prev.filter((t) => !t.completed))
     setExpandedId((prev) => {
       const target = todos.find((t) => t.id === prev)
       return target?.completed ? null : prev
     })
-    showToast(`🧹 완료 항목 ${count}개를 정리했어요`)
+    setEditingId((prev) => {
+      const target = todos.find((t) => t.id === prev)
+      return target?.completed ? null : prev
+    })
+    showToast(`🧹 완료 항목 ${count}개를 정리했어요`, {
+      actionLabel: '되돌리기',
+      duration: 5000,
+      onAction: () => {
+        setTodos((prev) => {
+          const currentById = new Map(prev.map((t) => [t.id, t]))
+          const snapshotIds = new Set(snapshot.map((t) => t.id))
+          const extras = prev.filter((t) => !snapshotIds.has(t.id))
+          const restored = snapshot.map((t) => currentById.get(t.id) ?? t)
+          return [...extras, ...restored]
+        })
+      },
+    })
   }
 
   // ---- 인라인 수정 ----
@@ -847,9 +890,22 @@ function App() {
             key={toast.key}
             role="status"
             data-testid="toast"
-            className="toast-up max-w-full rounded-2xl border border-line-strong bg-panel-2/95 px-4 py-2.5 text-center text-sm text-mist shadow-2xl shadow-black/50 backdrop-blur"
+            className={
+              'toast-up flex max-w-full items-center gap-3 rounded-2xl border border-line-strong bg-panel-2/95 px-4 py-2.5 text-sm text-mist shadow-2xl shadow-black/50 backdrop-blur ' +
+              (toast.actionLabel ? 'pointer-events-auto' : 'text-center')
+            }
           >
-            {toast.msg}
+            <span className="min-w-0 break-keep">{toast.msg}</span>
+            {toast.actionLabel && (
+              <button
+                type="button"
+                onClick={handleToastAction}
+                data-testid="toast-undo"
+                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-aqua/15 px-3 text-xs font-bold text-aqua ring-1 ring-aqua/35 transition hover:bg-aqua/25 active:scale-95"
+              >
+                ↶ {toast.actionLabel}
+              </button>
+            )}
           </div>
         </div>
       )}
